@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <cstring>
 #include "prx/libkernel/DirectMemory/DirectMemory.hpp"
 #include "prx/libkernel/Pthread/include/Pthread.hpp"
 #include "prx/libc/include/GuestAllocations.hpp"
@@ -1340,6 +1342,17 @@ void* MapPlaced(const char* kind, void* addr, size_t len, int prot, int flags, s
     } catch (const std::exception& error) {
         std::fprintf(stderr, "[memory] %s of 0x%zx bytes at 0x%llx (flags 0x%x, alignment 0x%zx) failed: %s\n", kind, len,
             static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(addr)), flags, alignment, error.what());
+        #ifdef __APPLE__
+        // Experimental: under Rosetta the main thread's stack sits at ~0x30xxxxxxx, inside fixed ranges some
+        // games ask for (ASTRO BOT: 0x300000000+0x7e000000). Place such a mapping elsewhere instead of aborting.
+        if (std::getenv("APS5_MOVE_FIXED_HOST_OVERLAP") && (flags & GuestMapFixedFlag) != 0 &&
+            std::strstr(error.what(), "a host region") != nullptr) {
+            void* moved = PlaceMapping(nullptr, len, prot, flags & ~GuestMapFixedFlag, alignment);
+            std::fprintf(stderr, "[memory] %s moved from 0x%llx to %p (APS5_MOVE_FIXED_HOST_OVERLAP)\n", kind,
+                static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(addr)), moved);
+            return moved;
+        }
+#endif
         throw;
     }
 }
